@@ -8,6 +8,7 @@ Alpaca PAPER trading driven by daily_signal_history.csv.
 - Env vars:
     APCA_API_KEY_ID, APCA_API_SECRET_KEY   (required)
     ALPACA_DRY_RUN=1                       (log decisions, place no orders)
+    FORCE_SIGNAL="HSY=buy"                 (testing only: override the model signal)
     TARGET_WEIGHT=0.10                     (fraction of equity per BUY symbol)
     MAX_ORDER_USD=5000                     (cap on a single order)
     MIN_TRADE_USD=5                        (ignore tiny rebalances)
@@ -26,7 +27,7 @@ from alpaca.trading.requests import MarketOrderRequest
 SIGNAL_FILE = "daily_signal_history.csv"
 SYMBOL_COL = "symbol"      # column holding the ticker (HSY / MCD)
 SIGNAL_COL = "signal"      # column holding buy / sell / hold
-DATE_COL = "date"          # optional; if missing, the last row per symbol is used
+DATE_COL = "ts_utc"        # optional; used to warn about stale signals
 SYMBOLS = ["HSY", "MCD"]
 LOG_FILE = "alpaca_trade_log.csv"
 
@@ -53,11 +54,14 @@ def load_signals() -> dict:
         )
 
     if DATE_COL in df.columns:
-        df[DATE_COL] = pd.to_datetime(df[DATE_COL], errors="coerce")
+        df[DATE_COL] = pd.to_datetime(df[DATE_COL], errors="coerce", utc=True)
         df = df.sort_values(DATE_COL)
         newest = df[DATE_COL].max()
-        if pd.notna(newest) and (pd.Timestamp.utcnow().tz_localize(None) - newest).days > 4:
-            print(f"WARNING: newest signal is {newest.date()} (stale?)")
+        if pd.notna(newest):
+            age_days = (pd.Timestamp.now(tz="UTC") - newest).days
+            print(f"Newest signal bar: {newest} ({age_days} days old)")
+            if age_days > 4:
+                print("WARNING: signal data is stale - check fetch_data.py")
 
     latest = df.groupby(SYMBOL_COL).tail(1)
     out = {}
@@ -70,6 +74,15 @@ def load_signals() -> dict:
             out[sym] = "sell"
         else:
             out[sym] = "hold"
+
+    # TEST OVERRIDE, e.g. FORCE_SIGNAL="HSY=buy,MCD=hold"
+    forced = os.getenv("FORCE_SIGNAL", "").strip()
+    if forced:
+        for part in forced.split(","):
+            if "=" in part:
+                k, v = part.split("=", 1)
+                out[k.strip().upper()] = v.strip().lower()
+        print(f"FORCE_SIGNAL active: {forced}")
     return out
 
 
@@ -98,7 +111,7 @@ def main() -> None:
 
     positions = {p.symbol: float(p.market_value) for p in client.get_all_positions()}
     signals = load_signals()
-    today = dt.datetime.utcnow().strftime("%Y%m%d")
+    today = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d")
 
     for sym in SYMBOLS:
         sig = signals.get(sym, "hold")
@@ -144,7 +157,7 @@ def main() -> None:
                 continue
 
         log_trade({
-            "timestamp_utc": dt.datetime.utcnow().isoformat(timespec="seconds"),
+            "timestamp_utc": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
             "symbol": sym, "signal": sig, "action": action,
             "notional_usd": notional, "dry_run": DRY_RUN, "order_id": order_id,
         })
