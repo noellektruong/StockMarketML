@@ -56,6 +56,12 @@ jobs:
           set -o pipefail
           python -u kmeans_market_model.py 2>&1 | tee diagnostic_logs/kmeans.log
 
+      - name: Record daily K-means signals
+        id: signal_history
+        run: |
+          set -o pipefail
+          python -u signal_history.py 2>&1 | tee diagnostic_logs/signals.log
+
       - name: Run daily virtual portfolio
         id: simulator
         run: |
@@ -74,47 +80,48 @@ jobs:
           DEPENDENCIES: ${{ steps.dependencies.outcome }}
           MARKET_DATA: ${{ steps.market_data.outcome }}
           KMEANS: ${{ steps.kmeans.outcome }}
+          SIGNAL_HISTORY: ${{ steps.signal_history.outcome }}
           SIMULATOR: ${{ steps.simulator.outcome }}
           REPORT: ${{ steps.report.outcome }}
         run: |
           {
-            echo "# Daily Virtual Portfolio Diagnostics"
+            echo "# Daily K-means Portfolio Diagnostics"
             echo ""
             echo "**Date:** $(date -u)"
             echo "**Trigger:** $GITHUB_EVENT_NAME"
-            echo ""
-            echo "## Workflow step results"
             echo ""
             echo "| Component | Result |"
             echo "|---|---|"
             echo "| Dependencies | $DEPENDENCIES |"
             echo "| Alpaca market data | $MARKET_DATA |"
             echo "| K-means analysis | $KMEANS |"
+            echo "| Signal history | $SIGNAL_HISTORY |"
             echo "| Virtual simulator | $SIMULATOR |"
             echo "| Portfolio report | $REPORT |"
             echo ""
 
-            echo "## Trading status"
+            echo "## Signal history"
+            echo ""
+
+            if [ "$SIGNAL_HISTORY" = "success" ] && [ -f daily_signal_history.csv ]; then
+              echo "Daily signal history was successfully updated."
+              echo ""
+              cat daily_signal_history.csv
+            else
+              echo "Signal history was not successfully generated."
+            fi
+
+            echo ""
+            echo "## Virtual trading status"
             echo ""
 
             if [ "$SIMULATOR" != "success" ]; then
-              echo "❌ Simulator did not complete successfully."
-              echo "Check simulator.log for the failure reason."
-            elif [ -f diagnostic_logs/simulator.log ]; then
-              if grep -Eiq "no trades?|no trade executed|no qualifying signal|no orders?" diagnostic_logs/simulator.log; then
-                echo "⚠️ No-trade message detected in simulator output."
-                echo ""
-                echo "Possible reason reported by simulator:"
-                grep -Ein "no trades?|no trade executed|no qualifying signal|no orders?" diagnostic_logs/simulator.log || true
-              elif grep -Eiq "trade executed|order filled|buy order|sell order|filled" diagnostic_logs/simulator.log; then
-                echo "✅ Possible trade activity detected in simulator output."
-                echo "Verify fills and portfolio state for confirmation."
-              else
-                echo "❓ Simulator completed, but its output does not clearly identify whether a trade occurred."
-                echo "Add an explicit trading decision message to daily_simulator.py."
-              fi
+              echo "Simulator did not complete successfully."
+            elif grep -Eiq "no trades?|no trade executed|no qualifying signal" diagnostic_logs/simulator.log; then
+              echo "No qualifying virtual trades were recorded."
+              grep -Ein "no trades?|no trade executed|no qualifying signal" diagnostic_logs/simulator.log || true
             else
-              echo "❓ Simulator log is missing."
+              echo "Simulator completed. Review simulator.log for decisions."
             fi
 
             echo ""
@@ -125,77 +132,65 @@ jobs:
               portfolio_state.json \
               alpaca_hsy_mcd.csv \
               kmeans_clustered_data.csv \
-              kmeans_market_clusters.png
+              kmeans_market_clusters.png \
+              daily_signal_history.csv
             do
               if [ -f "$file" ]; then
-                echo "✅ Found: $file"
+                echo "Found: $file"
               else
-                echo "❌ Missing: $file"
+                echo "Missing: $file"
               fi
             done
 
             echo ""
-            echo "## Error detection"
+            echo "## Workflow result"
             echo ""
 
-            if [ "$DEPENDENCIES" != "success" ] || \
-               [ "$MARKET_DATA" != "success" ] || \
-               [ "$KMEANS" != "success" ] || \
-               [ "$SIMULATOR" != "success" ] || \
-               [ "$REPORT" != "success" ]; then
-              echo "❌ One or more workflow steps failed or did not run."
-              echo "Review the individual logs below."
+            if [ "$DEPENDENCIES" = "success" ] && \
+               [ "$MARKET_DATA" = "success" ] && \
+               [ "$KMEANS" = "success" ] && \
+               [ "$SIGNAL_HISTORY" = "success" ] && \
+               [ "$SIMULATOR" = "success" ] && \
+               [ "$REPORT" = "success" ]; then
+              echo "All six processing steps completed successfully."
             else
-              echo "✅ All five main processing steps completed successfully."
+              echo "One or more processing steps failed. Review the logs."
             fi
 
-            echo ""
-            echo "## Diagnostic log files"
-            echo ""
-            echo "Logs are included in the workflow artifacts."
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-          echo ""
+          echo "===== SIGNAL HISTORY LOG ====="
+          tail -n 100 diagnostic_logs/signals.log || true
+
           echo "===== SIMULATOR LOG ====="
-          if [ -f diagnostic_logs/simulator.log ]; then
-            tail -n 100 diagnostic_logs/simulator.log
-          else
-            echo "Simulator log unavailable."
-          fi
+          tail -n 100 diagnostic_logs/simulator.log || true
 
-          echo ""
           echo "===== MARKET DATA LOG ====="
-          if [ -f diagnostic_logs/fetch_data.log ]; then
-            tail -n 50 diagnostic_logs/fetch_data.log
-          else
-            echo "Market data log unavailable."
-          fi
+          tail -n 50 diagnostic_logs/fetch_data.log || true
 
-          echo ""
           echo "===== K-MEANS LOG ====="
-          if [ -f diagnostic_logs/kmeans.log ]; then
-            tail -n 50 diagnostic_logs/kmeans.log
-          else
-            echo "K-means log unavailable."
-          fi
+          tail -n 50 diagnostic_logs/kmeans.log || true
 
-      - name: Save virtual portfolio state to GitHub
+      - name: Save daily portfolio and signal history
         if: always()
         uses: stefanzweifel/git-auto-commit-action@v5
         with:
-          commit_message: "Update daily virtual portfolio"
-          file_pattern: portfolio_state.json
+          commit_message: "Update daily market analysis and signals"
+          file_pattern: |
+            portfolio_state.json
+            daily_signal_history.csv
 
       - name: Save daily reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: daily-virtual-portfolio
+          name: daily-market-analysis
           path: |
             portfolio_state.json
             alpaca_hsy_mcd.csv
             kmeans_clustered_data.csv
             kmeans_market_clusters.png
+            daily_signal_history.csv
             diagnostic_logs/
           if-no-files-found: warn
           retention-days: 90
