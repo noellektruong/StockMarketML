@@ -1,4 +1,3 @@
-
 name: Daily K-means Virtual Portfolio
 
 on:
@@ -6,6 +5,11 @@ on:
     - cron: "15 15 * * *"
       timezone: "America/Chicago"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run Alpaca paper trades (no orders placed)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -17,7 +21,7 @@ concurrency:
 jobs:
   market-analysis:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 10
 
     steps:
       - name: Check out repository
@@ -68,6 +72,16 @@ jobs:
           set -o pipefail
           python -u daily_simulator.py 2>&1 | tee diagnostic_logs/simulator.log
 
+      - name: Place Alpaca paper trades
+        id: paper_trades
+        env:
+          APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
+          APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
+          ALPACA_DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && '1' || '0' }}
+        run: |
+          set -o pipefail
+          python -u alpaca_paper_trader.py 2>&1 | tee diagnostic_logs/paper_trades.log
+
       - name: Generate portfolio report
         id: report
         run: |
@@ -82,6 +96,7 @@ jobs:
           KMEANS: ${{ steps.kmeans.outcome }}
           SIGNAL_HISTORY: ${{ steps.signal_history.outcome }}
           SIMULATOR: ${{ steps.simulator.outcome }}
+          PAPER_TRADES: ${{ steps.paper_trades.outcome }}
           REPORT: ${{ steps.report.outcome }}
         run: |
           {
@@ -97,6 +112,7 @@ jobs:
             echo "| K-means analysis | $KMEANS |"
             echo "| Signal history | $SIGNAL_HISTORY |"
             echo "| Virtual simulator | $SIMULATOR |"
+            echo "| Alpaca paper trades | $PAPER_TRADES |"
             echo "| Portfolio report | $REPORT |"
             echo ""
 
@@ -122,6 +138,18 @@ jobs:
               grep -Ein "no trades?|no trade executed|no qualifying signal" diagnostic_logs/simulator.log || true
             else
               echo "Simulator completed. Review simulator.log for decisions."
+            fi
+
+            echo ""
+            echo "## Alpaca paper trading status"
+            echo ""
+
+            if [ "$PAPER_TRADES" != "success" ]; then
+              echo "Paper trading step did not complete successfully."
+            elif [ -f diagnostic_logs/paper_trades.log ]; then
+              echo '```'
+              tail -n 30 diagnostic_logs/paper_trades.log
+              echo '```'
             fi
 
             echo ""
@@ -151,8 +179,9 @@ jobs:
                [ "$KMEANS" = "success" ] && \
                [ "$SIGNAL_HISTORY" = "success" ] && \
                [ "$SIMULATOR" = "success" ] && \
+               [ "$PAPER_TRADES" = "success" ] && \
                [ "$REPORT" = "success" ]; then
-              echo "All six processing steps completed successfully."
+              echo "All seven processing steps completed successfully."
             else
               echo "One or more processing steps failed. Review the logs."
             fi
@@ -164,6 +193,9 @@ jobs:
 
           echo "===== SIMULATOR LOG ====="
           tail -n 100 diagnostic_logs/simulator.log || true
+
+          echo "===== PAPER TRADES LOG ====="
+          tail -n 100 diagnostic_logs/paper_trades.log || true
 
           echo "===== MARKET DATA LOG ====="
           tail -n 50 diagnostic_logs/fetch_data.log || true
@@ -179,6 +211,7 @@ jobs:
           file_pattern: |
             portfolio_state.json
             daily_signal_history.csv
+            alpaca_trade_log.csv
 
       - name: Save daily reports
         if: always()
@@ -191,6 +224,7 @@ jobs:
             kmeans_clustered_data.csv
             kmeans_market_clusters.png
             daily_signal_history.csv
+            alpaca_trade_log.csv
             diagnostic_logs/
           if-no-files-found: warn
           retention-days: 90
