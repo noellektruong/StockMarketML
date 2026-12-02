@@ -2,7 +2,11 @@ name: Daily K-means Virtual Portfolio
 
 on:
   schedule:
-    - cron: "15 12 * * *"
+    - cron: "30 8 * * 1-5"
+      timezone: "America/Chicago"
+    - cron: "45 8 * * 1-5"
+      timezone: "America/Chicago"
+    - cron: "0 9 * * 1-5"
       timezone: "America/Chicago"
   workflow_dispatch:
     inputs:
@@ -31,6 +35,10 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+          cache: "pip"
+
+      - name: Set run timestamp
+        run: echo "RUN_TS=$(date -u +'%Y-%m-%d %H:%M UTC')" >> "$GITHUB_ENV"
 
       - name: Initialize diagnostic logging
         run: |
@@ -207,7 +215,7 @@ jobs:
         if: always()
         uses: stefanzweifel/git-auto-commit-action@v5
         with:
-          commit_message: "Update daily market analysis and signals"
+          commit_message: "Update market analysis and signals (${{ env.RUN_TS }})"
           file_pattern: |
             portfolio_state.json
             daily_signal_history.csv
@@ -217,7 +225,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: daily-market-analysis
+          name: daily-market-analysis-${{ github.run_id }}
           path: |
             portfolio_state.json
             alpaca_hsy_mcd.csv
