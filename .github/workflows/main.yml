@@ -2,7 +2,7 @@ name: Daily K-means Virtual Portfolio
 
 on:
   schedule:
-    - cron: "15 15 * * *"
+    - cron: "15 12 * * *"
       timezone: "America/Chicago"
   workflow_dispatch:
     inputs:
@@ -21,7 +21,7 @@ concurrency:
 jobs:
   market-analysis:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 3
 
     steps:
       - name: Check out repository
