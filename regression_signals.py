@@ -1,4 +1,4 @@
-﻿import pandas as pd
+import pandas as pd
 from pathlib import Path
 from datetime import datetime, timezone
 from sklearn.linear_model import LinearRegression
@@ -9,7 +9,7 @@ STOCKS = ["HSY", "MCD"]
 FEATURES = ["close", "volume", "price_range"]
 TRAIN_RATIO = 0.8
 # BUY if predicted next-bar move is above this %, SELL if below the negative
-THRESHOLD_PCT = 0.02
+THRESHOLD_PCT = 0.003
 
 
 def main():
