@@ -15,7 +15,7 @@ BUY_MODE = "loose"
 MAX_COMBINED_AGE_MIN = 30
 
 # PLUMBING TEST ONLY. Example: {"HSY": "BUY"}. Keep EMPTY when you push to GitHub.
-FORCE_SIGNALS = {}
+FORCE_SIGNALS = {"HSY": "BUY"}
 
 
 def main():
