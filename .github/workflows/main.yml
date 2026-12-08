@@ -25,7 +25,7 @@ concurrency:
 jobs:
   market-analysis:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
 
     steps:
       - name: Check out repository
@@ -74,6 +74,12 @@ jobs:
           set -o pipefail
           python -u signal_history.py 2>&1 | tee diagnostic_logs/signals.log
 
+      - name: Record regression signals
+        id: regression_signals
+        run: |
+          set -o pipefail
+          python -u regression_signals.py 2>&1 | tee diagnostic_logs/regression.log
+
       - name: Run daily virtual portfolio
         id: simulator
         run: |
@@ -90,6 +96,16 @@ jobs:
           set -o pipefail
           python -u alpaca_paper_trader.py 2>&1 | tee diagnostic_logs/paper_trades.log
 
+      - name: Place regression paper trades
+        id: regression_trades
+        env:
+          APCA_REG_KEY_ID: ${{ secrets.APCA_REG_KEY_ID }}
+          APCA_REG_SECRET_KEY: ${{ secrets.APCA_REG_SECRET_KEY }}
+          ALPACA_DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && '1' || '0' }}
+        run: |
+          set -o pipefail
+          python -u regression_paper_trader.py 2>&1 | tee diagnostic_logs/regression_trades.log
+
       - name: Generate portfolio report
         id: report
         run: |
@@ -103,12 +119,14 @@ jobs:
           MARKET_DATA: ${{ steps.market_data.outcome }}
           KMEANS: ${{ steps.kmeans.outcome }}
           SIGNAL_HISTORY: ${{ steps.signal_history.outcome }}
+          REGRESSION_SIGNALS: ${{ steps.regression_signals.outcome }}
           SIMULATOR: ${{ steps.simulator.outcome }}
           PAPER_TRADES: ${{ steps.paper_trades.outcome }}
+          REGRESSION_TRADES: ${{ steps.regression_trades.outcome }}
           REPORT: ${{ steps.report.outcome }}
         run: |
           {
-            echo "# Daily K-means Portfolio Diagnostics"
+            echo "# Daily K-means + Regression Portfolio Diagnostics"
             echo ""
             echo "**Date:** $(date -u)"
             echo "**Trigger:** $GITHUB_EVENT_NAME"
@@ -118,13 +136,15 @@ jobs:
             echo "| Dependencies | $DEPENDENCIES |"
             echo "| Alpaca market data | $MARKET_DATA |"
             echo "| K-means analysis | $KMEANS |"
-            echo "| Signal history | $SIGNAL_HISTORY |"
+            echo "| K-means signal history | $SIGNAL_HISTORY |"
+            echo "| Regression signals | $REGRESSION_SIGNALS |"
             echo "| Virtual simulator | $SIMULATOR |"
-            echo "| Alpaca paper trades | $PAPER_TRADES |"
+            echo "| K-means Alpaca paper trades | $PAPER_TRADES |"
+            echo "| Regression Alpaca paper trades | $REGRESSION_TRADES |"
             echo "| Portfolio report | $REPORT |"
             echo ""
 
-            echo "## Signal history"
+            echo "## K-means signal history"
             echo ""
 
             if [ "$SIGNAL_HISTORY" = "success" ] && [ -f daily_signal_history.csv ]; then
@@ -133,6 +153,18 @@ jobs:
               cat daily_signal_history.csv
             else
               echo "Signal history was not successfully generated."
+            fi
+
+            echo ""
+            echo "## Regression signal history"
+            echo ""
+
+            if [ "$REGRESSION_SIGNALS" = "success" ] && [ -f regression_signal_history.csv ]; then
+              echo "Regression signal history was successfully updated."
+              echo ""
+              cat regression_signal_history.csv
+            else
+              echo "Regression signal history was not successfully generated."
             fi
 
             echo ""
@@ -149,7 +181,7 @@ jobs:
             fi
 
             echo ""
-            echo "## Alpaca paper trading status"
+            echo "## K-means Alpaca paper trading status"
             echo ""
 
             if [ "$PAPER_TRADES" != "success" ]; then
@@ -157,6 +189,18 @@ jobs:
             elif [ -f diagnostic_logs/paper_trades.log ]; then
               echo '```'
               tail -n 30 diagnostic_logs/paper_trades.log
+              echo '```'
+            fi
+
+            echo ""
+            echo "## Regression Alpaca paper trading status"
+            echo ""
+
+            if [ "$REGRESSION_TRADES" != "success" ]; then
+              echo "Regression paper trading step did not complete successfully."
+            elif [ -f diagnostic_logs/regression_trades.log ]; then
+              echo '```'
+              tail -n 30 diagnostic_logs/regression_trades.log
               echo '```'
             fi
 
@@ -169,7 +213,8 @@ jobs:
               alpaca_hsy_mcd.csv \
               kmeans_clustered_data.csv \
               kmeans_market_clusters.png \
-              daily_signal_history.csv
+              daily_signal_history.csv \
+              regression_signal_history.csv
             do
               if [ -f "$file" ]; then
                 echo "Found: $file"
@@ -186,10 +231,12 @@ jobs:
                [ "$MARKET_DATA" = "success" ] && \
                [ "$KMEANS" = "success" ] && \
                [ "$SIGNAL_HISTORY" = "success" ] && \
+               [ "$REGRESSION_SIGNALS" = "success" ] && \
                [ "$SIMULATOR" = "success" ] && \
                [ "$PAPER_TRADES" = "success" ] && \
+               [ "$REGRESSION_TRADES" = "success" ] && \
                [ "$REPORT" = "success" ]; then
-              echo "All seven processing steps completed successfully."
+              echo "All nine processing steps completed successfully."
             else
               echo "One or more processing steps failed. Review the logs."
             fi
@@ -199,11 +246,17 @@ jobs:
           echo "===== SIGNAL HISTORY LOG ====="
           tail -n 100 diagnostic_logs/signals.log || true
 
+          echo "===== REGRESSION SIGNALS LOG ====="
+          tail -n 100 diagnostic_logs/regression.log || true
+
           echo "===== SIMULATOR LOG ====="
           tail -n 100 diagnostic_logs/simulator.log || true
 
           echo "===== PAPER TRADES LOG ====="
           tail -n 100 diagnostic_logs/paper_trades.log || true
+
+          echo "===== REGRESSION TRADES LOG ====="
+          tail -n 100 diagnostic_logs/regression_trades.log || true
 
           echo "===== MARKET DATA LOG ====="
           tail -n 50 diagnostic_logs/fetch_data.log || true
@@ -220,6 +273,8 @@ jobs:
             portfolio_state.json
             daily_signal_history.csv
             alpaca_trade_log.csv
+            regression_signal_history.csv
+            regression_trade_log.csv
 
       - name: Save daily reports
         if: always()
@@ -233,6 +288,8 @@ jobs:
             kmeans_market_clusters.png
             daily_signal_history.csv
             alpaca_trade_log.csv
+            regression_signal_history.csv
+            regression_trade_log.csv
             diagnostic_logs/
           if-no-files-found: warn
           retention-days: 90
