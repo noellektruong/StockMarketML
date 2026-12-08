@@ -1,4 +1,3 @@
-
 import pandas as pd
 from pathlib import Path
 from datetime import datetime, timezone
@@ -7,6 +6,16 @@ DATA_FILE = Path("kmeans_clustered_data.csv")
 OUTPUT_FILE = Path("daily_signal_history.csv")
 
 STOCKS = ["HSY", "MCD"]
+
+# "strict" = BUY needs individual AND combined mood positive (original behavior)
+# "loose"  = BUY needs individual OR combined mood positive (more trades)
+BUY_MODE = "loose"
+
+# How old (minutes) a combined mood can be and still be used to fill a blank
+MAX_COMBINED_AGE_MIN = 30
+
+# PLUMBING TEST ONLY. Example: {"HSY": "BUY"}. Keep EMPTY when you push to GitHub.
+FORCE_SIGNALS = {}
 
 
 def main():
@@ -24,33 +33,56 @@ def main():
     if missing:
         raise ValueError(f"Missing columns: {missing}")
 
-    data["ts_utc"] = pd.to_datetime(
-        data["ts_utc"], utc=True, errors="coerce"
-    )
+    data["ts_utc"] = pd.to_datetime(data["ts_utc"], utc=True, errors="coerce")
     data["close"] = pd.to_numeric(data["close"], errors="coerce")
 
     data = data.dropna(subset=["ts_utc", "close"])
     data = data[data["symbol"].isin(STOCKS)]
     data = data.sort_values("ts_utc")
 
-    latest = data.groupby("symbol").tail(1).copy()
+    combined_lookup = (
+        data.dropna(subset=["combined_mood"])
+        .drop_duplicates(subset="ts_utc")[["ts_utc", "combined_mood"]]
+        .rename(columns={"ts_utc": "combined_ts", "combined_mood": "combined_filled"})
+        .sort_values("combined_ts")
+    )
 
-    for _, row in latest.iterrows():
+    latest = data.groupby("symbol").tail(1).copy().sort_values("ts_utc")
+    latest = pd.merge_asof(
+        latest.drop(columns=["combined_mood"]),
+        combined_lookup,
+        left_on="ts_utc",
+        right_on="combined_ts",
+        direction="backward",
+        tolerance=pd.Timedelta(minutes=MAX_COMBINED_AGE_MIN),
+    )
+    latest["combined_mood"] = latest["combined_filled"].fillna("Unknown")
+    latest = latest.reset_index(drop=True)
+
+    for idx, row in latest.iterrows():
         individual = str(row["individual_mood"]).lower()
         combined = str(row["combined_mood"]).lower()
 
-        if (
-            individual.startswith("positive-return")
-            and combined.startswith("positive-return")
-        ):
+        ind_pos = individual.startswith("positive-return")
+        com_pos = combined.startswith("positive-return")
+
+        if BUY_MODE == "strict":
+            buy = ind_pos and com_pos
+        else:
+            buy = ind_pos or com_pos
+
+        sell = individual.startswith("negative-return") or combined.startswith("negative-return")
+
+        if buy and not sell:
             signal = "BUY"
-        elif (
-            individual.startswith("negative-return")
-            or combined.startswith("negative-return")
-        ):
+        elif sell and not buy:
             signal = "SELL"
         else:
             signal = "HOLD"
+
+        if row["symbol"] in FORCE_SIGNALS:
+            signal = FORCE_SIGNALS[row["symbol"]]
+            print(f"*** FORCED TEST SIGNAL for {row['symbol']}: {signal} ***")
 
         print(
             f"{row['symbol']}: {signal} | "
@@ -59,7 +91,7 @@ def main():
             f"{row['combined_mood']}"
         )
 
-        latest.loc[row.name, "signal"] = signal
+        latest.loc[idx, "signal"] = signal
 
     latest["recorded_at"] = datetime.now(timezone.utc).isoformat()
 
