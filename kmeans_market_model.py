@@ -45,7 +45,7 @@ COMBINED_FEATURES = [
     "volatility_spread",
 ]
 
-FLAT_RETURN_THRESHOLD_PCT = 0.01
+FLAT_RETURN_THRESHOLD_PCT = 0.001
 
 
 def load_and_create_features() -> pd.DataFrame:
